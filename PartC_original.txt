@@ -1,0 +1,174 @@
+8.1 Cost and Interpretability
+As shown in Table X, Popularity has the lowest computational cost, while ItemKNN and Hybrid share the same neighbor matrix. Top-100 truncation reduces nonzero matrix entries by 68.9%, without a statistically significant accuracy difference in the exploratory ablation. Single-run timings do not establish a robust speed advantage.
+We reconstructed the training-only model and reproduced all 159,480 saved ranked entries. For 50 randomly sampled recommendations per method, all model-derived explanations were supported by training evidence. Personalized scores support 95.67% of ItemKNN and 95.04% of Hybrid recommendations. The remaining Hybrid recommendations rely solely on popularity (4.96%), whereas ItemKNN has 4.33% zero-score recommendations.
+Hybrid improves NDCG@10 by 38.0% relative to Popularity, but not significantly over ItemKNN. We recommend Hybrid for popularity fallback, ItemKNN for long-tail exposure, and Popularity when computational cost is the primary concern.
+Table X: Cost and interpretability comparison on 5,316 test users. Build times sum the required stages, and inference times are batch-averaged from single-run measurements. Neighbor entries count nonzero matrix elements. Explanation support is evaluated on 50 sampled recommendations per method. Item-update requirements are inferred from the model architecture.
+Aspect
+Popularity
+ItemKNN
+Hybrid (Ours)
+Build cost
+0.438 s
+1.549 s
+1.549 s
+Inference per user
+0.217 ms
+0.682 ms
+0.372 ms
+Neighbor entries
+0
+1.65M
+1.65M
+Adding items
+Update popularity
+Update neighbors
+Update both
+Interpretability
+Popularity count
+Historical similarity
+Similarity + popularity
+Supported reasons
+50/50
+50/50
+50/50
+Personalized coverage
+0%
+95.67%
+95.04%
+Main error source
+Popularity bias
+Data sparsity
+Sparsity & popularity bias
+
+
+8.2 Case Study & Error Analysis
+
+3 Reasons
+(these should be mentioned in main result (section 7))
+
+R1 Personalization
+Cause
+The neighbor score a ranks products that other users liked together with the user's own liked products, so the list follows each user's taste.
+Effect on results
+ItemKNN and the Hybrid beat Popularity, and the gap grows with history length.
+Evidence
+Hybrid − Popularity NDCG@10: +0.23 points, 95% CI [0.02, 0.43]. Users with 10+ positives: 9.5 (ItemKNN) vs. 5.7 (Popularity), NDCG×1000.
+
+R2 Popularity trade-off
+Cause
+The popularity term 0.2·b raises products many users liked and lowers rarely liked (long-tail) ones.
+Effect on results
+It helps head answers but hurts long-tail answers, so the gains and losses cancel and the Hybrid only ties ItemKNN.
+Evidence
+Recall@10 on head answers: 2.44% (Hybrid) vs. 2.32% (ItemKNN); on long-tail answers: 0.32% vs. 0.41%, CI [−0.23, 0.00]. Hybrid − ItemKNN NDCG@10: +0.01, CI [−0.03, 0.06]. Coverage falls from 47.2% to 41.7%.
+
+R3 Shrinkage
+Cause
+Shrinkage c/(c+10) down-weights links that few users support. Without it, such links have high plain cosine and fill each product's 100 neighbor slots.
+Effect on results
+It is the processing step with the largest effect: well-supported links stay in the neighbor lists.
+Evidence
+Removing shrinkage lowers Hybrid NDCG@10 by 29% (−0.24 points, CI [−0.36, −0.13]) and ItemKNN's by 38%. Without shrinkage, 45% of top-10 slots rest on a link that one user supports.
+
+3 Cases support these reasons
+
+Case1: the method helps (R1)
+
+User history (10 liked)
+Hidden answer (positives)
+Pop
+KNN
+Hybrid
+Hybrid −shrink
+Switch products, e.g. Super Mario Odyssey, Mario Kart 8 Booster Course Pass
+Smash Bros. Ultimate Challenger Pack 2 (758)
+24
+7
+6
+6
+
+
+Data:
+two of the liked products share many users with the answer: Mario Kart 8 Booster Course Pass (83 shared users) and Super Mario Odyssey (65). The answer gets *a* = 0.45, well above ItemKNN's top-10 cutoff (0.32). It is fairly popular (*b* = 0.84), so the Hybrid score (0.52) also clears its cutoff (0.39).
+Where the error is from:
+only the Popularity baseline misses, at rank 24. It ignores the history, and 23 products are more popular than the answer. The Hybrid needs no special processing here: the links are so well supported that it hits with or without shrinkage.
+
+
+Case 2: the method hurts (R2, R3)
+
+User history (1 liked)
+Hidden answer (positives)
+Pop
+KNN
+Hybrid
+Hybrid −shrink
+BENGOO G9900 gaming headset
+BENGOO G16 gaming earbuds (4)
+20,032
+8
+566
+8
+
+
+Data:
+the answer, a same-brand accessory, shares exactly one user with the liked headset. Only 45 products are reachable from this one-product history.
+Where the error is from:
+two processing choices compound in the main method:
+1. Shrinkage (R3) keeps only 1/11 of the one-user link's weight, so *a* drops to 0.11. Without shrinkage it would be 0.35.
+2. The popularity term (R2) adds only 0.2 × 0.20 = 0.04 for a product with four positives, while popular competitors gain up to 0.2. The Hybrid score of 0.13 falls below the top-10 cutoff of 0.19, so the answer drops to rank 566.
+ItemKNN still hits (rank 8):
+ it has no popularity term, and with only 45 reachable products even a small *a* makes the top 10. Hybrid without shrinkage also hits (rank 8), because the larger *a* outweighs the popularity penalty.
+
+
+Case 3: the main method and a variant differ (R3)
+
+User history (1 liked)
+Hidden answer (positives)
+Pop
+KNN
+Hybrid
+Hybrid −shrink
+The Witcher 3 (Switch)
+Zelda: Breath of the Wild (1,333)
+10
+4
+3
+110
+
+
+Data: 
+The Witcher 3 and Zelda share 12 users. With shrinkage, this link is among The Witcher 3's 100 stored neighbors (*a* = 0.63, rank 3).
+Where the error is from: 
+the error appears only in the variant without shrinkage. Plain cosine favors links backed by very few users: without shrinkage, 86% of The Witcher 3's 100 stored neighbors are links backed by at most two users. The Zelda link's plain cosine (0.0316) falls just below the weakest stored neighbor (0.0320), so it is truncated away. With *a* = 0, the answer is ranked by popularity alone and lands at rank 110. Popularity alone ranks it 10th only because Zelda is one of the most popular products.
+
+Analysis: common pattern and how to improve
+
+Common pattern: every outcome traces back to the co-liking link between the history and the answer. What matters is how many users support the link, and whether it survives the top-100 truncation.
+
+A strongly supported link (Case 1, 83 users) hits under every setting.
+A moderately supported link (Case 3, 12 users) survives only because shrinkage stops weaker links from crowding it out.
+A **single-user link (Case 2) is fragile: any down-weighting, from shrinkage or from the popularity term, buries it. The popularity term mostly helps head products by a rank or two but can push long-tail products down by hundreds. Across the test set, the head-gain rule matches 12 pairs and the long-tail-loss rule 3, which is why the Hybrid only ties ItemKNN.
+No stored link at all is the dominant failure. Over all 8,506 test (user, answer) pairs:
+1. 89.1% of answers are unreachable from any liked product, accounting for 90.5% of misses. The median miss rank is 5,439, and only 3.0% of misses fall in ranks 11–50, so re-weighting α cannot recover them.
+ 2. Unreachability rises for short histories (92.3% at 1–4 positives vs. 74.7% at 10+) and long-tail answers (95.6% vs. 83.2% for head answers). These are the same conditions as Case 2.
+ 3. For 76.7% of unreachable answers, no user liked both the answer and any of the user's liked products. The other 23.3% had a weak link that truncation removed. For example, a user who liked a Logitech mouse later liked a Razer mouse, but only one training user liked both, so every method ranks it near 2,000.
+
+
+
+9. Conclusion & Limitations
+
+conclusion
+
+We evaluated Popularity, ItemKNN, and our Hybrid recommender across 5,316 evaluable returning users (8,506 test user–item pairs) on historical Amazon Video Games ratings (1999–2023). Overall, personalized neighborhood signals substantially outperform non-personalized ranking: Hybrid achieves an NDCG@10 of 0.00819 compared to 0.00594 for Popularity—a 38.0% relative gain (+0.23 points; 95% CI [0.02, 0.43] via 2,000-resample paired bootstrap)—and the personalization advantage widens for users with longer interaction histories (9.5 vs. 5.7 in NDCG1000 for users with 10+ positives), although Recall@10 does not show a clear overall improvement.
+However, Hybrid does not establish a statistically significant accuracy advantage over ItemKNN (+0.01 points in NDCG@10; 95% CI [−0.03, 0.06]). While the popularity blending term (0.2b) modestly lifts head-item Recall@10 (2.44% vs. 2.32%), it simultaneously suppresses long-tail items (0.32% vs. 0.41%; 95% CI [−0.23, 0.00]) and reduces catalog coverage from 47.2% to 41.7%, causing head gains and long-tail losses to offset each other. Across modeling and preprocessing decisions, shrinkage (c/(c+10)) proves to be the single most impactful component: removing it drops Hybrid NDCG@10 by 29% (−0.24 points; 95% CI [−0.36, −0.13]) and ItemKNN by 38%, leaving 45% of top-10 recommendations reliant on single-user co-occurrence links. For efficiency and transparency, top-100 neighbor truncation compresses nonzero matrix entries by 68.9% (from 5.32M to 1.65M) without a statistically significant accuracy drop in exploratory ablation, and all three methods produce auditable, training-supported explanations (50/50 sampled recommendations verified per method).
+Because each method exhibits distinct cost, coverage, and long-tail trade-offs, deployment choices should align with the target user segment and operational constraints:
+Popularity (Cold-Start & Low-Resource Baseline): Recommended for new users without interaction history or systems where computational and storage overhead is the primary constraint, as it requires the lowest build time (0.438 s) and zero neighbor storage.
+ItemKNN (Long-Tail Discovery for Loyal Users): Recommended for returning users with sufficiently rich histories when long-tail exposure and higher catalog coverage (47.2%) are prioritized, accepting a 4.33% zero-score recommendation rate.
+Hybrid (Balanced Default with Fallback): Recommended as a general-purpose deployment option for returning users with uneven or sparse histories, preserving personalized signals across 95.04% of recommendations while using popularity fallback (4.96%) to avoid zero-score outputs and support broader exploration.
+limitation
+Graph Sparsity and Unreachability as the Primary Bottleneck: Both ItemKNN and Hybrid depend exclusively on direct one-hop co-rating links. Across all 8,506 test pairs, 89.1% of ground-truth answers are unreachable from any item in the user's history, accounting for 90.5% of all misses (median miss rank: 5,439; only 3.0% of misses appear in ranks 11–50). Unreachability intensifies for short user histories (92.3% for 1–4 positives vs. 74.7% for 10+) and long-tail items (95.6% vs. 83.2% for head items), stemming from both zero shared training users (76.7%) and top-100 truncation of weak links (23.3%). Consequently, re-tuning the popularity blending weight alone cannot recover most missed items.
+Static Popularity–Long-Tail Trade-Off: Applying a uniform popularity weight (0.2b) across all users and items improves head items by only a few ranks while pushing weakly supported long-tail items down by hundreds of ranks, penalizing niche but relevant matches.
+Offline Rating Proxy vs. Real-World User Outcomes: The dataset comprises historical Amazon Video Games ratings from 1999 to 2023, defining positive preference as ratings of 4 stars or higher among returning reviewers. Our offline metrics therefore measure the ability to predict subsequent high ratings rather than actual clicks, purchases, conversion, or user satisfaction, and do not capture non-reviewing users.
+Non-Causal Correlation and Behavioral Ambiguity: Co-rating similarity captures statistical association rather than causal intent. Identical rating behaviors may arise from vastly different motivations—such as genuine preference, brand bias, or sarcastic/ironic reviews—introducing noise that purely collaborative models cannot disambiguate.
+Runtime and Update-Cost Measurement Caveats: Build and per-user inference times reflect single-run measurements (e.g., 0.372 ms for Hybrid vs. 0.682 ms for ItemKNN) and therefore do not establish a statistically robust latency advantage; likewise, incremental item-update requirements were inferred from model architecture rather than empirically benchmarked.
+To address these limitations, future work should prioritize expanding candidate reachability before further score tuning. As an immediate step requiring no external data, two-hop neighborhood expansion ("neighbors of neighbors") raises ground-truth reachability from 10.9% to 58.9%. Beyond interaction graphs, integrating content and metadata links (such as shared brand, platform, or genre) can bridge sparse long-tail items—though any metadata expansion should be accompanied by a dedicated fairness and popularity-bias analysis. Finally, replacing the fixed popularity weight with an adaptive fallback strategy (invoking popularity primarily when neighborhood support is absent or weak) and validating with online A/B testing would better connect offline accuracy to real-world user utility.
